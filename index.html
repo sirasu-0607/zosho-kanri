@@ -137,6 +137,36 @@
 
   .ver{ margin:2px 0 0; text-align:center; font-size:.72rem; color:var(--muted); }
 
+
+  .searchrow{ display:flex; gap:8px; }
+  .searchrow input{ flex:1; min-width:0; }
+  #btnView{ flex:0 0 auto; padding:0 14px; font-size:.85rem; white-space:nowrap; }
+  #list.shelf{ grid-template-columns:repeat(auto-fill,minmax(98px,1fr)); gap:16px 10px; }
+  .cell > button{ all:unset; box-sizing:border-box; display:block; width:100%; cursor:pointer; }
+  .cell > button:focus-visible{ outline:2px solid var(--accent); outline-offset:3px; border-radius:6px; }
+  .cover{
+    position:relative; width:100%; aspect-ratio:2/3; border-radius:4px 7px 7px 4px; overflow:hidden;
+    background:var(--card); box-shadow:0 2px 6px rgba(0,0,0,.28), inset 2px 0 0 rgba(255,255,255,.18);
+  }
+  .cover img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition:opacity .2s; }
+  .cover.has img{ opacity:1; }
+  .cc{
+    position:absolute; inset:0; padding:9px 8px 8px 11px; color:#fff; display:flex; flex-direction:column;
+    justify-content:space-between; text-align:left;
+    background-image:linear-gradient(90deg, rgba(0,0,0,.22) 0, rgba(0,0,0,0) 9%);
+  }
+  .cc .ccn{ font-family:var(--serif); font-size:.7rem; letter-spacing:.06em; opacity:.85; }
+  .cc .cct{ font-family:var(--serif); font-weight:700; font-size:.82rem; line-height:1.35; overflow:hidden;
+            display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; word-break:break-all; }
+  .cc .cca{ font-size:.62rem; opacity:.8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .nbadge{
+    display:none; position:absolute; left:4px; top:4px; padding:1px 6px; border-radius:99px;
+    font-family:var(--serif); font-size:.68rem; font-weight:700; color:#fff; background:rgba(0,0,0,.62);
+  }
+  .cover.has .nbadge{ display:block; }
+  .cap{ margin-top:6px; font-size:.7rem; line-height:1.35; color:var(--ink); overflow:hidden;
+        display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; word-break:break-all; }
+
   #toast{
     position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom)); transform:translateX(-50%);
     background:var(--ink); color:var(--paper); padding:10px 16px; border-radius:99px; font-size:.85rem;
@@ -168,7 +198,7 @@
   <button id="tabBooks" role="tab" aria-selected="true">蔵書</button>
   <button id="tabReads" role="tab" aria-selected="false">読書記録</button>
 </div>
-<div class="searchrow"><input id="q" type="search" placeholder="書名・著者・ISBN・分類で検索" aria-label="検索"></div>
+<div class="searchrow"><input id="q" type="search" placeholder="書名・著者・ISBN・分類で検索" aria-label="検索"><button class="sub" id="btnView" type="button">▦ 本棚</button></div>
 </div>
 
 <main>
@@ -443,8 +473,53 @@
     return e;
   }
 
+  // ===== 表紙(本棚表示) =====
+  var VIEW_KEY = "zoshoCard.view.v1";
+  var view = localStorage.getItem(VIEW_KEY) === "shelf" ? "shelf" : "list";
+  var coverMemo = {}; // isbn -> 成功したURL / "none"(取得できなかった。今回の起動中は再試行しない)
+  function coverSources(isbn){
+    return ["https://ndlsearch.ndl.go.jp/thumbnail/" + isbn + ".jpg", "https://cover.openbd.jp/" + isbn + ".jpg"];
+  }
+  // 取れない本の代用: 分類ごとに色を変えた「表紙風カード」
+  function fallbackCard(b){
+    var info = ndcInfo(b.ndc);
+    var d = el("div", "cc");
+    d.style.backgroundColor = info ? "hsl(" + (parseInt(info.int.charAt(0), 10) * 36 + 8) + " 38% 30%)" : "hsl(220 8% 32%)";
+    d.appendChild(el("div", "ccn", info ? "NDC " + info.num : ""));
+    d.appendChild(el("div", "cct", b.title || "(無題)"));
+    d.appendChild(el("div", "cca", b.author || ""));
+    return d;
+  }
+  function coverEl(b){
+    var w = el("div", "cover");
+    w.appendChild(fallbackCard(b));
+    var info = ndcInfo(b.ndc);
+    var badge = el("span", "nbadge", info ? info.int : "");
+    w.appendChild(badge);
+    var isbn = b.isbn;
+    if(!isbn || coverMemo[isbn] === "none") return w;
+    var img = document.createElement("img");
+    img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
+    var srcs = coverSources(isbn), i = 0;
+    function next(){
+      if(i >= srcs.length){ coverMemo[isbn] = "none"; img.remove(); return; }
+      img.src = srcs[i++];
+    }
+    img.onload = function(){
+      if(img.naturalWidth <= 1 || img.naturalHeight <= 1){ next(); return; }
+      w.classList.add("has");
+    };
+    img.onerror = next;
+    if(coverMemo[isbn]){ img.src = coverMemo[isbn]; img.onerror = function(){ coverMemo[isbn] = "none"; img.remove(); }; }
+    else { next(); }
+    w.insertBefore(img, badge);
+    return w;
+  }
+
   function render(){
     var isBooks = tab === "books";
+    $("btnView").textContent = view === "shelf" ? "☰ 一覧" : "▦ 本棚";
+    $("list").className = view === "shelf" ? "shelf" : "";
     $("tabBooks").setAttribute("aria-selected", isBooks);
     $("tabReads").setAttribute("aria-selected", !isBooks);
     $("sortWrap").hidden = !isBooks;
@@ -474,6 +549,18 @@
     } else { empty.hidden = true; }
 
     arr.forEach(function(b){
+      if(view === "shelf"){
+        var cell = el("li", "cell");
+        var cb = el("button");
+        cb.type = "button";
+        cb.setAttribute("aria-label", b.title || "(無題)");
+        cb.appendChild(coverEl(b));
+        cb.appendChild(el("div", "cap", b.title || "(無題)"));
+        cb.addEventListener("click", function(){ openForm(b, { kind: isBooks ? "book" : "read", edit:true }); });
+        cell.appendChild(cb);
+        list.appendChild(cell);
+        return;
+      }
       var li = el("li", "book");
       var btn = el("button");
       btn.type = "button";
@@ -507,6 +594,11 @@
     render();
   });
   $("q").addEventListener("input", render);
+  $("btnView").addEventListener("click", function(){
+    view = view === "shelf" ? "list" : "shelf";
+    try{ localStorage.setItem(VIEW_KEY, view); }catch(e){}
+    render();
+  });
   $("tabBooks").addEventListener("click", function(){ tab = "books"; render(); });
   $("tabReads").addEventListener("click", function(){ tab = "reads"; render(); });
 
@@ -932,7 +1024,7 @@
   });
 
   // ========== バージョン(更新するたびに上げる) ==========
-  var APP_VERSION = "2026.10.10-2";
+  var APP_VERSION = "2026.10.12-1";
   $("ver").textContent = "バージョン " + APP_VERSION;
 
   // ========== 起動 ==========
