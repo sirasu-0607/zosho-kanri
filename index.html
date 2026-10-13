@@ -476,9 +476,6 @@
   // ===== 表紙(本棚表示) =====
   var VIEW_KEY = "zoshoCard.view.v1";
   var view = localStorage.getItem(VIEW_KEY) === "shelf" ? "shelf" : "list";
-  // 表紙URLはopenBDのAPIが返す summary.cover を使う(NDLの書影APIは2026/3/31に終了)
-  var coverMemo = {};    // isbn -> 表紙URL / "none"(openBDに表紙がない)
-  var coverPending = {}; // 問い合わせ中のisbn
   // 取れない本の代用: 分類ごとに色を変えた「表紙風カード」
   function fallbackCard(b){
     var info = ndcInfo(b.ndc);
@@ -489,62 +486,11 @@
     d.appendChild(el("div", "cca", b.author || ""));
     return d;
   }
-  function attachImg(w, url){
-    if(w.querySelector("img")) return;
-    var img = document.createElement("img");
-    img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
-    img.onload = function(){
-      if(img.naturalWidth <= 1 || img.naturalHeight <= 1){ img.remove(); return; }
-      w.classList.add("has");
-    };
-    img.onerror = function(){ img.remove(); };
-    img.src = url;
-    w.insertBefore(img, w.querySelector(".nbadge"));
-  }
+  // 本棚の表紙: 外部の画像は使わず、分類ごとに色を変えた「表紙風カード」を表示する
   function coverEl(b){
     var w = el("div", "cover");
     w.appendChild(fallbackCard(b));
-    var info = ndcInfo(b.ndc);
-    w.appendChild(el("span", "nbadge", info ? info.int : ""));
-    if(b.isbn){
-      w.setAttribute("data-isbn", b.isbn);
-      var u = coverMemo[b.isbn];
-      if(u && u !== "none") attachImg(w, u);
-    }
     return w;
-  }
-  function fillCovers(){
-    var ws = document.querySelectorAll("#list .cover[data-isbn]");
-    for(var i = 0; i < ws.length; i++){
-      var u = coverMemo[ws[i].getAttribute("data-isbn")];
-      if(u && u !== "none") attachImg(ws[i], u);
-    }
-  }
-  // 画面に出ている本のうち、表紙URL未取得のISBNをopenBDにまとめて問い合わせる(100件ずつ)
-  function requestCovers(){
-    var need = [];
-    var ws = document.querySelectorAll("#list .cover[data-isbn]");
-    for(var i = 0; i < ws.length; i++){
-      var k = ws[i].getAttribute("data-isbn");
-      if(!coverMemo[k] && !coverPending[k] && need.indexOf(k) < 0) need.push(k);
-    }
-    for(var p = 0; p < need.length; p += 100){
-      (function(chunk){
-        chunk.forEach(function(k){ coverPending[k] = true; });
-        fetchT("https://api.openbd.jp/v1/get?isbn=" + chunk.join(","), 12000)
-          .then(function(r){ return r.json(); })
-          .then(function(arr){
-            chunk.forEach(function(k, idx){
-              var d = arr && arr[idx];
-              var c = d && d.summary && d.summary.cover;
-              coverMemo[k] = c ? String(c).replace(/^http:/, "https:") : "none";
-              delete coverPending[k];
-            });
-            fillCovers();
-          })
-          .catch(function(){ chunk.forEach(function(k){ delete coverPending[k]; }); });
-      })(need.slice(p, p + 100));
-    }
   }
 
   function render(){
@@ -615,7 +561,6 @@
       li.appendChild(btn);
       list.appendChild(li);
     });
-    if(view === "shelf") requestCovers();
   }
 
   var savedSort = localStorage.getItem(SORT_KEY);
@@ -1056,7 +1001,7 @@
   });
 
   // ========== バージョン(更新するたびに上げる) ==========
-  var APP_VERSION = "2026.10.13-1";
+  var APP_VERSION = "2026.10.13-2";
   $("ver").textContent = "バージョン " + APP_VERSION;
 
   // ========== 起動 ==========
